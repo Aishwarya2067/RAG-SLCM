@@ -4,10 +4,9 @@ import os
 import time
 
 DEFAULT_MODELS = [
+    "gemini-3.5-flash-lite",
     "gemini-3.8-flash",
     "gemini-3.6-flash",
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
 ]
 RETRYABLE = (
     "503",
@@ -22,7 +21,7 @@ RETRYABLE = (
 
 
 def generate_with_retry(client, prompt, config=None, retries=2, wait=1):
-    """Try primary/configured model first, then fallback models with short backoff."""
+    """Try configured or default models with short backoff on transient errors."""
     primary = os.getenv("GEMINI_MODEL")
     fallback = os.getenv("GEMINI_FALLBACK_MODEL")
 
@@ -40,7 +39,8 @@ def generate_with_retry(client, prompt, config=None, retries=2, wait=1):
                 )
             except Exception as error:
                 if not any(code in str(error) for code in RETRYABLE):
-                    raise
+                    last_error = error
+                    break
                 last_error = error
                 if attempt < retries - 1:
                     time.sleep(wait * (2 ** attempt))
