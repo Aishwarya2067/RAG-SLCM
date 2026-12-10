@@ -130,7 +130,7 @@ class VectorStore:
         self.index = None
         if passages:
             self.model = _load_model(model_name)
-            if hasattr(self.model, "fit"):
+            if isinstance(self.model, _TfidfModel):
                 self.model.fit(passages)
             vectors = self._encode(passages)
             self.index = (faiss.IndexFlatIP(vectors.shape[1]) if faiss is not None
@@ -151,7 +151,6 @@ class VectorStore:
         if self.index is None:
             return []
 
-         
         scores, positions = self.index.search(self._encode([query]), self.index.ntotal)
         results = []
         seen = set()

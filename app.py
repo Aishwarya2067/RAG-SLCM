@@ -37,7 +37,7 @@ from typing import Any
 import streamlit as st
 from dotenv import load_dotenv
 
-# Load .env before importing chatbot.py (its API client is initialized at import).
+# Load .env before importing chatbot.py.
 load_dotenv()
 
 # On a hosted deployment the keys live in Streamlit "Secrets", not a .env file.
@@ -48,9 +48,6 @@ try:
             os.environ[_name] = str(st.secrets[_name])
 except Exception:
     pass  # no secrets configured: running locally with .env
-
-# One model name for the whole project (same default as chatbot.py).
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 
 import ingestion
 from gemini_retry import generate_with_retry
@@ -122,6 +119,7 @@ DEFAULTS = {
     "last_quiz": None,
     "last_paper": None,
     "revision_notes": None,
+    "revision_hits": [],
     "processed_signature": None,
 }
 for key, value in DEFAULTS.items():
@@ -140,7 +138,7 @@ def get_gemini_client():
     key = os.getenv("GEMINI_API_KEY")
     if not key:
         raise RuntimeError(
-            "GEMINI_API_KEY is missing. Add it to a .env file in the project folder."
+            "GEMINI_API_KEY is missing. Add it to Streamlit Secrets or a .env file."
         )
     from google import genai
     return genai.Client(api_key=key)
@@ -410,6 +408,7 @@ with st.sidebar:
         st.session_state.last_quiz = None
         st.session_state.last_paper = None
         st.session_state.revision_notes = None
+        st.session_state.revision_hits = []
         st.session_state.processed_signature = None
         st.rerun()
 
@@ -471,6 +470,10 @@ elif page == "Upload Study Materials":
         for index, uploaded in enumerate(files):
             if uploaded.name in st.session_state.uploaded_names:
                 errors.append(f"{uploaded.name}: already indexed, skipped.")
+                progress.progress(
+                    (index + 1) / len(files),
+                    text=f"Processed {index + 1} of {len(files)} PDF(s)",
+                )
                 continue
             try:
                 data = uploaded.getvalue()
@@ -499,13 +502,13 @@ elif page == "Upload Study Materials":
                     dict.fromkeys(st.session_state.uploaded_names + names)
                 )
                 st.session_state.revision_notes = None
+                st.session_state.revision_hits = []
                 st.success(
                     f"Successfully indexed {len(names)} PDF(s) and "
                     f"{len(new_chunks)} text chunk(s)."
                 )
             except Exception as exc:
                 st.error(f"Could not build the vector index: {exc}")
-                st.exception(exc)
                 st.info(
                     "Check that sentence-transformers, faiss-cpu, and numpy "
                     "are installed and that the embedding model can be downloaded."
@@ -528,185 +531,4 @@ elif page == "Ask AI":
     if require_documents():
         for message in st.session_state.chat_history:
             with st.chat_message(message["role"]):
-                st.markdown(message["content"])
-                if message.get("hits"):
-                    render_sources(message["hits"])
-
-        question = st.chat_input("Ask a question about your study materials...")
-        if question:
-            st.session_state.chat_history.append(
-                {"role": "user", "content": question}
-            )
-            with st.chat_message("user"):
-                st.markdown(question)
-            with st.chat_message("assistant"):
-                try:
-                    with st.spinner("Searching your notes and generating an answer..."):
-                        hits = st.session_state.vector_store.search(question, top_k=5)
-                        if not hits:
-                            answer = (
-                                "This information was not found in the uploaded "
-                                "study materials."
-                            )
-                        else:
-                            answer = ask_chatbot(question, hits)
-                    st.markdown(answer)
-                    render_sources(hits)
-                    st.session_state.chat_history.append(
-                        {"role": "assistant", "content": answer, "hits": hits}
-                    )
-                except Exception as exc:
-                    st.error(f"Could not answer the question: {exc}")
-                    if CHATBOT_IMPORT_ERROR:
-                        st.caption(f"Member 3 chatbot import detail: {CHATBOT_IMPORT_ERROR}")
-
-
-# ----------------------------- Question Paper ------------------------------
-
-elif page == "Generate Question Paper":
-    st.title("📝 Generate Question Paper")
-    st.write("Create a practice Mid-Sem or End-Sem paper from the uploaded materials.")
-    if require_documents():
-        with st.form("paper_form"):
-            exam_type = st.selectbox("Paper type", ["Mid-Sem", "End-Sem"])
-            difficulty = st.select_slider(
-                "Difficulty", options=["Easy", "Medium", "Hard"], value="Medium"
-            )
-            count = st.number_input(
-                "Number of questions", min_value=1, max_value=30, value=10, step=1
-            )
-            submitted = st.form_submit_button("Generate paper", type="primary")
-        if submitted:
-            try:
-                with st.spinner("Preparing your question paper..."):
-                    context = broad_context(st.session_state.chunks)
-                    paper = generate_question_paper(
-                        context, exam_type, int(count), difficulty
-                    )
-                    st.session_state.last_paper = paper
-            except Exception as exc:
-                st.error(f"Question paper generation failed: {exc}")
-
-        paper = st.session_state.last_paper
-        if paper:
-            st.divider()
-            if isinstance(paper, dict):
-                st.subheader(paper.get("title", "Practice Question Paper"))
-                for instruction in paper.get("instructions", []):
-                    st.write(f"• {instruction}")
-                questions = paper.get("questions", [])
-            else:
-                questions = paper
-            for i, question in enumerate(questions, start=1):
-                if isinstance(question, dict):
-                    st.markdown(
-                        f"**Q{question.get('number', i)}. {question.get('question', '')}**"
-                    )
-                    if question.get("marks") is not None:
-                        st.caption(f"Marks: {question['marks']} · "
-                                   f"{question.get('type', 'Question')}")
-                    if question.get("source"):
-                        st.caption(f"Source: {question['source']}")
-                else:
-                    st.markdown(f"**Q{i}. {question}**")
-            st.download_button(
-                "Download question paper (JSON)",
-                data=json.dumps(paper, indent=2, ensure_ascii=False),
-                file_name="rag_slcm_question_paper.json",
-                mime="application/json",
-            )
-
-
-# ----------------------------- MCQs ----------------------------------------
-
-elif page == "Generate MCQs":
-    st.title("🧠 Generate MCQs")
-    st.write("Generate four-option multiple-choice questions with answers and explanations.")
-    if require_documents():
-        with st.form("mcq_form"):
-            difficulty = st.select_slider(
-                "Difficulty", options=["Easy", "Medium", "Hard"], value="Medium"
-            )
-            count = st.number_input(
-                "Number of MCQs", min_value=1, max_value=30, value=10, step=1
-            )
-            submitted = st.form_submit_button("Generate MCQs", type="primary")
-        if submitted:
-            try:
-                with st.spinner("Creating MCQs from your materials..."):
-                    context = broad_context(st.session_state.chunks)
-                    st.session_state.last_quiz = generate_mcqs(
-                        context, int(count), difficulty
-                    )
-            except Exception as exc:
-                st.error(f"MCQ generation failed: {exc}")
-
-        questions = st.session_state.last_quiz
-        if questions:
-            st.divider()
-            for i, question in enumerate(questions, start=1):
-                if not isinstance(question, dict):
-                    st.write(f"{i}. {question}")
-                    continue
-                st.markdown(f"**{i}. {question.get('question', '')}**")
-                options = question.get("options", {})
-                if isinstance(options, dict):
-                    for key in ["A", "B", "C", "D"]:
-                        if key in options:
-                            st.write(f"**{key}.** {options[key]}")
-                elif isinstance(options, list):
-                    for index, option in enumerate(options):
-                        st.write(f"**{chr(65 + index)}.** {option}")
-                with st.expander("Show answer and explanation"):
-                    st.success(f"Correct answer: {question.get('answer', 'Not provided')}")
-                    st.write(question.get("explanation", "No explanation provided."))
-                    if question.get("source"):
-                        st.caption(f"Source: {question['source']}")
-            st.download_button(
-                "Download MCQs (JSON)",
-                data=json.dumps(questions, indent=2, ensure_ascii=False),
-                file_name="rag_slcm_mcqs.json",
-                mime="application/json",
-            )
-
-
-# ----------------------------- Smart Revision -------------------------------
-
-elif page == "Smart Revision":
-    st.title("⚡ Smart Revision")
-    st.write("Create a focused revision sheet from the most relevant parts of your notes.")
-    if require_documents():
-        topic = st.text_input(
-            "Optional topic to focus on",
-            placeholder="e.g. TCP congestion control, trees, PCA...",
-        )
-        if st.button("Create revision sheet", type="primary"):
-            try:
-                with st.spinner("Finding relevant notes and preparing revision points..."):
-                    if topic.strip():
-                        hits = st.session_state.vector_store.search(topic.strip(), top_k=5)
-                        context = format_sources(hits)
-                    else:  # no topic: revise the whole library
-                        hits = []
-                        context = broad_context(st.session_state.chunks)
-                    st.session_state.revision_notes = get_revision_notes(context)
-                    st.session_state.revision_hits = hits
-            except Exception as exc:
-                st.error(f"Could not create revision notes: {exc}")
-
-        if st.session_state.revision_notes:
-            st.markdown(st.session_state.revision_notes)
-            if st.session_state.get("revision_hits"):
-                render_sources(st.session_state.revision_hits)
-            st.download_button(
-                "Download revision notes",
-                data=st.session_state.revision_notes,
-                file_name="rag_slcm_revision_notes.md",
-                mime="text/markdown",
-            )
-
-st.divider()
-st.caption(
-    "RAG-SLCM · Answers and generated practice material are based on the PDFs "
-    "currently indexed. Verify important exam information against your course material."
-)
+                st.markdown(message

@@ -7,16 +7,15 @@ from gemini_retry import generate_with_retry
 
 load_dotenv()
 
-API_KEY = os.getenv("GEMINI_API_KEY")
 
-if not API_KEY:
-    raise ValueError("Gemini API key not found!")
+def _get_client():
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        raise RuntimeError("GEMINI_API_KEY is missing. Add it to Streamlit Secrets or a .env file.")
+    return genai.Client(api_key=api_key)
 
-client = genai.Client(api_key=API_KEY)
-MODEL_NAME = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 
 def create_prompt(query, context):
-
     prompt = f"""
     You are RAG-SLCM, an academic AI study assistant.
 
@@ -51,8 +50,9 @@ def create_prompt(query, context):
 
     return prompt
 
-def generate_answer(query, context):
 
+def generate_answer(query, context):
+    client = _get_client()
     prompt = create_prompt(query, context)
 
     response = generate_with_retry(
@@ -60,9 +60,8 @@ def generate_answer(query, context):
         prompt,
         config=types.GenerateContentConfig(
             temperature=0.2,
-            max_output_tokens=1500
+            max_output_tokens=1500,
         ),
     )
 
     return response.text or "I could not generate an answer. Please try again."
-
