@@ -164,7 +164,14 @@ def generate_mcqs(context, num_questions=10, difficulty="Medium"):
         missing = num_questions - len(mcqs)
         if missing <= 0:
             break
-        data = _ask_json(_mcq_prompt(context, missing, difficulty, mcqs))
+        try:
+            data = _ask_json(_mcq_prompt(context, missing, difficulty, mcqs))
+        except Exception as err:
+            msg = str(err)
+            if any(code in msg for code in ("503", "UNAVAILABLE", "429", "RESOURCE_EXHAUSTED", "504", "DEADLINE_EXCEEDED")):
+                time.sleep(1.5)
+                continue
+            raise
         for raw in _items(data, "questions"):
             mcq = _clean_mcq(raw)
             if mcq and _norm(mcq["question"]) not in seen and len(mcqs) < num_questions:
