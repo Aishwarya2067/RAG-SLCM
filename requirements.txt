@@ -1,0 +1,11 @@
+# CPU-only PyTorch (much smaller than the default Linux build)
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch
+streamlit
+pymupdf
+pypdf
+sentence-transformers
+faiss-cpu
+numpy
+google-genai
+python-dotenv

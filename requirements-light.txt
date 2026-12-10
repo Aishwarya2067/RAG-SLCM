@@ -1,0 +1,9 @@
+# Lightweight install: no PyTorch / sentence-transformers / FAISS.
+# The app automatically uses keyword (TF-IDF) search instead of semantic search.
+# To use it on Streamlit Community Cloud, copy these lines into requirements.txt.
+streamlit
+pymupdf
+pypdf
+numpy
+google-genai
+python-dotenv

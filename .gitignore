@@ -1,0 +1,12 @@
+# Secrets: NEVER commit these
+.env
+.streamlit/secrets.toml
+
+# Local environment and caches
+venv/
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+
+.env

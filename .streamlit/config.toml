@@ -1,0 +1,8 @@
+[server]
+maxUploadSize = 50   # MB per PDF
+
+[browser]
+gatherUsageStats = false
+
+[theme]
+primaryColor = "#4338ca"
