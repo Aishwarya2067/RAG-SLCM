@@ -505,6 +505,7 @@ elif page == "Upload Study Materials":
                 )
             except Exception as exc:
                 st.error(f"Could not build the vector index: {exc}")
+                st.exception(exc)
                 st.info(
                     "Check that sentence-transformers, faiss-cpu, and numpy "
                     "are installed and that the embedding model can be downloaded."
